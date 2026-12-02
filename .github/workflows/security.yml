@@ -16,6 +16,12 @@ name: security
 #    everything in the pull request is untrusted and may try to give it orders), has no command tool, and writes a comment and a
 #    decision. A separate step without the agent posts the comment and merges only if the decision says so AND fixed rules hold
 #    (small change, no workflow / dependency / build-script / install-script files, CI green).
+#
+# What the agent cannot do, in any job:
+# set a variable for a later step (`GITHUB_ENV` and `GITHUB_PATH` are turned aside in the jobs that run it with a shell,
+# so an injected BASH_ENV cannot reach the step that holds the token). What it can still do is talk to the network, so an
+# injection that makes it run code can leak its API key: treat the key as disposable and rotate it when a pull request from
+# a stranger looks like it tried.
 # 3. Once a week (a weekday and hour of its own per repository, so the usage is spread over the week), and by hand: the agent
 #    merges the open Dependabot pull requests whose checks pass, handles the open Dependabot alerts, reads the whole repository,
 #    fixes the vulnerabilities, opens a pull request and merges it once the checks pass. A first step decides in a few seconds
@@ -81,6 +87,9 @@ jobs:
               run: |
                   cd "$RUNNER_TEMP"
                   command -v pi >/dev/null && exit 0
+                  # Install outside the checkout: npm reads the .npmrc of the current directory, and the
+                  # pull request branch is untrusted.
+                  cd "$RUNNER_TEMP"
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts @earendil-works/pi-coding-agent@1.7.0
                   echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             - name: Review of the pull request (pi, opencode-go deepseek-v4.1-flash)
@@ -115,6 +124,10 @@ jobs:
                          doubt: false. Say in the comment what is missing.
                       Do not merge or close the pull request yourself: a later step does it, if the rules allow.
                   PROMPT
+                  # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
+                  # a file of the pull request could otherwise make it write BASH_ENV there and run code
+                  # in the step that holds the token.
+                  GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,edit,write,bash" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
@@ -142,6 +155,10 @@ jobs:
                       only if (1) is yes, (2) is no and (3) is yes. If in doubt: false. Post ONE short comment with the result
                       (`gh pr comment ${{ github.event.pull_request.number }} --body-file <file>`). Do not edit, commit, push or merge.
                   PROMPT
+                  # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
+                  # a file of the pull request could otherwise make it write BASH_ENV there and run code
+                  # in the step that holds the token.
+                  GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,write,bash" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
@@ -190,6 +207,7 @@ jobs:
                   }
                   [ -n "$GH_TOKEN" ] || { echo "no WEEKLY_SECURITY_TOKEN: not merging"; exit 0; }
                   [ -f "$DECISION" ] || { echo "no decision file: not merging"; exit 0; }
+                  [ "$(jq -r '.merge|type' "$DECISION" 2>/dev/null)" = "boolean" ] || { echo "malformed decision file: not merging"; exit 0; }
                   [ "$(jq -r '.merge' "$DECISION")" = "true" ] || { echo "not merged: $(jq -r '.reason' "$DECISION")"; exit 0; }
                   why=$(unfinished) && { say "Not merged automatically: $why."; exit 0; }
                   # the head now: the review may have pushed a fix
@@ -234,6 +252,9 @@ jobs:
               run: |
                   cd "$RUNNER_TEMP"
                   command -v pi >/dev/null && exit 0
+                  # Install outside the checkout: npm reads the .npmrc of the current directory, and the
+                  # pull request branch is untrusted.
+                  cd "$RUNNER_TEMP"
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts @earendil-works/pi-coding-agent@1.7.0
                   echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             - name: Judgement (pi, opencode-go deepseek-v4.1-flash)
@@ -265,6 +286,10 @@ jobs:
                          lists, TODO / FIXME / placeholder code that the change itself adds, half-done features, failing or missing tests the
                          author mentions). Say in the comment what is missing.
                   PROMPT
+                  # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
+                  # a file of the pull request could otherwise make it write BASH_ENV there and run code
+                  # in the step that holds the token.
+                  GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,write" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
@@ -320,6 +345,7 @@ jobs:
                   }
                   [ -n "$GH_TOKEN" ] || { echo "no WEEKLY_SECURITY_TOKEN: not merging"; exit 0; }
                   [ -f "$DECISION" ] || { echo "no decision file: not merging"; exit 0; }
+                  [ "$(jq -r '.merge|type' "$DECISION" 2>/dev/null)" = "boolean" ] || { echo "malformed decision file: not merging"; exit 0; }
                   [ "$(jq -r '.merge' "$DECISION")" = "true" ] || { echo "the agent decided not to merge: $(jq -r '.reason' "$DECISION")"; exit 0; }
                   # the head must still be the one that was judged
                   [ "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$SHA" ] || { echo "the pull request changed after the judgement"; exit 0; }
@@ -377,6 +403,9 @@ jobs:
               run: |
                   cd "$RUNNER_TEMP"
                   command -v pi >/dev/null && exit 0
+                  # Install outside the checkout: npm reads the .npmrc of the current directory, and the
+                  # pull request branch is untrusted.
+                  cd "$RUNNER_TEMP"
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts @earendil-works/pi-coding-agent@1.7.0
                   echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             - name: Weekly security maintenance (pi, opencode-go deepseek-v4.1-flash)
@@ -413,6 +442,10 @@ jobs:
                          run that is not finished (if the list is still empty, there is no CI for this change). When every run has finished and
                          none failed, merge with `gh pr merge --squash --delete-branch`. If a run fails, leave the PR open and say why in a comment.
                   PROMPT
+                  # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
+                  # a file of the pull request could otherwise make it write BASH_ENV there and run code
+                  # in the step that holds the token.
+                  GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking medium \
                       --tools "read,grep,find,ls,edit,write,bash" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
