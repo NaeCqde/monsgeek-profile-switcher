@@ -1,6 +1,6 @@
 name: ci
 
-# Every push and pull request builds the program for Windows and macOS (the platforms it supports) and archives it, after the tests passed. The `latest` release is updated by a push to main (its tag moves to the pushed commit; usually with the files that the pull request run built, see `reuse`); a version
+# A push to main and a pull request build the program for Windows and macOS (the platforms it supports) and archive it, after the tests passed. The `latest` release is updated by a push to main (its tag moves to the pushed commit; usually with the files that the pull request run built, see `reuse`); a version
 # tag (`git tag v0.1.0 && git push --tags`), or a run started by hand with a tag name, makes the release of that tag. A pull
 # request does not publish anything. Changes to documentation, the license and editor settings alone do not start it.
 on:
