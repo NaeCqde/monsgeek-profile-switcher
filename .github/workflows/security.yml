@@ -14,8 +14,8 @@ name: security
 # 2. A pull request from a fork or anybody else (event pull_request_target): the code of the pull request is NEVER checked out
 #    or run here, and the agent has no token that can merge. The agent only reads the diff and the description from files (as data:
 #    everything in the pull request is untrusted and may try to give it orders), has no command tool, and writes a comment and a
-#    decision. A separate step without the agent posts the comment and merges only if the decision says so AND fixed rules hold
-#    (small change, no workflow / dependency / build-script / install-script files, CI green).
+#    decision. A separate job without the agent (`external-merge`) posts the comment and merges only if the decision says so
+#    AND fixed rules hold (small change, no workflow / dependency / build-script / install-script files, CI green).
 #
 # What the agent cannot do, in any job:
 # set a variable for a later step (`GITHUB_ENV` and `GITHUB_PATH` are turned aside in the jobs that run it with a shell,
@@ -237,7 +237,7 @@ jobs:
         timeout-minutes: 60
         permissions:
             contents: read
-            pull-requests: write
+            pull-requests: read
         steps:
             # The BASE branch only: the code of the pull request is never checked out, built or run in this job.
             # No credentials either: the agent has the write tool, and a prompt-injected pull request could make it
@@ -246,8 +246,6 @@ jobs:
               with:
                   fetch-depth: 1
                   persist-credentials: false
-            - name: Decision file
-              run: echo "DECISION=$RUNNER_TEMP/decision.json" >> "$GITHUB_ENV"
             # The pull request is fetched by this step, not by the agent: the agent has no command tool, so untrusted text in the
             # pull request cannot be turned into a command, a network request or a use of a token.
             - name: Fetch the pull request as data
@@ -268,7 +266,6 @@ jobs:
                   # pull request branch is untrusted.
                   cd "$RUNNER_TEMP"
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts @earendil-works/pi-coding-agent@1.7.0
-                  echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             - name: Judgement (pi, opencode-go deepseek-v4.1-flash)
               timeout-minutes: 30
               env:
@@ -306,27 +303,63 @@ jobs:
                   git config user.name "Security Agent"
                   git config user.email "ai-agent@nae.quest"
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
-                  pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
+                  "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,write" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
                       "$PROMPT"
+            # The comment and the decision are the only output the steps with a token need, and they are data: pass them
+            # to a job that never runs the agent (external-merge) instead of running those steps here.
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: judgement
+                  path: |
+                      ${{ runner.temp }}/comment.md
+                      ${{ runner.temp }}/decision.json
+                  if-no-files-found: error
+                  retention-days: 1
+
+    # The judgement job above only reads and writes files; the steps that hold a token run in this job, which never
+    # runs the agent. With the agent and a token in one job, a prompt-injected pull request could make the agent write a
+    # `gh`, `jq` or `git` into a directory of PATH (the pi bin directory was put there by the install step), or a BASH_ENV
+    # into the runner's file-command directory, and the later steps would run it with the token.
+    external-merge:
+        name: Comment and merge of a judged pull request
+        needs: [external]
+        if: ${{ !cancelled() && needs.external.result == 'success' }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        permissions:
+            contents: read
+            pull-requests: write
+            actions: read
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+            - uses: actions/download-artifact@v4
+              with:
+                  name: judgement
+                  path: ${{ runner.temp }}/judgement
             - name: Post the comment of the judgement
               env:
                   GH_TOKEN: ${{ github.token }}
                   PR: ${{ github.event.pull_request.number }}
                   KEY: ${{ secrets.OPENCODE_API_KEY }}
+                  COMMENT: ${{ runner.temp }}/judgement/comment.md
               run: |
-                  [ -s "$RUNNER_TEMP/comment.md" ] || { echo "the agent wrote no comment"; exit 0; }
+                  [ -s "$COMMENT" ] || { echo "the agent wrote no comment"; exit 0; }
                   # The agent can read its own environment (`/proc/self/environ`) and write the comment; a prompt-injected
                   # pull request could make it echo the API key there, and this step would publish it. Never post it.
-                  if [ -n "$KEY" ] && grep -qF -- "$KEY" "$RUNNER_TEMP/comment.md"; then
+                  if [ -n "$KEY" ] && grep -qF -- "$KEY" "$COMMENT"; then
                     echo "the comment contained the API key: not posting"
                     exit 0
                   fi
-                  gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md"
+                  gh pr comment "$PR" --body-file "$COMMENT"
             # Without the agent: the fixed rules decide, whatever the decision file says.
             - name: Merge if the decision and the fixed rules agree
               env:
+                  DECISION: ${{ runner.temp }}/judgement/decision.json
                   BASE: ${{ github.base_ref }}
                   GH_TOKEN: ${{ secrets.WEEKLY_SECURITY_TOKEN }}
                   PR: ${{ github.event.pull_request.number }}

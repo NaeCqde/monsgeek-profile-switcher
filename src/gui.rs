@@ -78,14 +78,14 @@ pub fn run_gui(app_type: &'static str) {
 
             // Set modern dark theme colors
             let mut visuals = egui::Visuals::dark();
-            visuals.window_rounding = 12.0.into();
+            visuals.window_corner_radius = 12.0.into();
             visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(30, 30, 46); // dark slate/navy
             visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(45, 45, 68);
             visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(60, 60, 90);
             visuals.widgets.active.bg_fill = egui::Color32::from_rgb(75, 75, 110);
-            visuals.widgets.inactive.rounding = 8.0.into();
-            visuals.widgets.hovered.rounding = 8.0.into();
-            visuals.widgets.active.rounding = 8.0.into();
+            visuals.widgets.inactive.corner_radius = 8.0.into();
+            visuals.widgets.hovered.corner_radius = 8.0.into();
+            visuals.widgets.active.corner_radius = 8.0.into();
 
             style.visuals = visuals;
             cc.egui_ctx.set_style(style);
